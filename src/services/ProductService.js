@@ -1,6 +1,45 @@
 const Product = require("../models/ProductModel")
 const ProductType = require('../models/ProductTypeModel')
 
+const isManagedRatingPath = (path) =>
+  ['ratedUsers', 'rating', 'ratingCount', 'ratingSum'].includes(path.split('.')[0])
+
+const withoutManagedRatingFields = (data) => {
+  const sanitized = {}
+
+  for (const [key, value] of Object.entries(data || {})) {
+    if (isManagedRatingPath(key)) {
+      continue
+    }
+
+    if (key.startsWith('$') && value && typeof value === 'object' && !Array.isArray(value)) {
+      const safeOperatorValues = {}
+
+      for (const [path, updateValue] of Object.entries(value)) {
+        if (
+          isManagedRatingPath(path) ||
+          (key === '$rename' &&
+            typeof updateValue === 'string' &&
+            isManagedRatingPath(updateValue))
+        ) {
+          continue
+        }
+
+        safeOperatorValues[path] = updateValue
+      }
+
+      if (Object.keys(safeOperatorValues).length > 0) {
+        sanitized[key] = safeOperatorValues
+      }
+      continue
+    }
+
+    sanitized[key] = value
+  }
+
+  return sanitized
+}
+
 const normalizeType = (type) => {
   if (!type) return type
 
@@ -15,6 +54,7 @@ const normalizeType = (type) => {
 const createProduct = async (newProduct) => {
   try {
     const { name, discount, type } = newProduct
+    const productData = withoutManagedRatingFields(newProduct)
 
     if (!name) {
       return {
@@ -45,7 +85,7 @@ const createProduct = async (newProduct) => {
     }
 
     const createdProduct = await Product.create({
-      ...newProduct,
+      ...productData,
       name: normalizedName,
       type: typeDoc._id,
       discount: Number(discount)
@@ -67,6 +107,7 @@ const createProduct = async (newProduct) => {
 
 const updateProduct = async (id, data) => {
   try {
+    const productData = withoutManagedRatingFields(data)
     const checkProduct = await Product.findById(id)
     if (!checkProduct) {
       return {
@@ -75,24 +116,24 @@ const updateProduct = async (id, data) => {
       }
     }
 
-    if (data.type) {
-      const isObjectId = /^[a-f\d]{24}$/i.test(String(data.type))
+    if (productData.type) {
+      const isObjectId = /^[a-f\d]{24}$/i.test(String(productData.type))
       if (!isObjectId) {
         // type được gửi dưới dạng tên chuỗi, cần tra cứu hoặc tạo mới
-        const normalizedType = normalizeType(data.type)
+        const normalizedType = normalizeType(productData.type)
         let typeDoc = await ProductType.findOne({ type: normalizedType })
         if (!typeDoc) {
           typeDoc = await ProductType.create({ type: normalizedType })
         }
-        data.type = typeDoc._id
+        productData.type = typeDoc._id
       }
       // Nếu là ObjectId rồi thì giữ nguyên, không làm gì thêm
     }
 
     const updatedProduct = await Product.findByIdAndUpdate(
       id,
-      data,
-      { new: true }
+      productData,
+      { new: true, runValidators: true }
     )
 
     return {
@@ -147,7 +188,7 @@ const getDetailsProduct = (id) => {
   return new Promise(async (resolve, reject) => {
     try {
       const product = await Product.findById(id)
-        .populate('type', 'type')
+        .populate('type', 'type iconUrl color')
         .populate('ratedUsers.user', 'name avatar')
       if (!product) {
         return resolve({
@@ -202,7 +243,7 @@ const getAllProduct = (limit, page, sort, filter, type) => {
       const skip = page ? page * limit : 0
 
       const products = await Product.find(query)
-        .populate('type', 'type')
+        .populate('type', 'type iconUrl color')
         .limit(limit)
         .skip(skip)
         .sort(sortQuery)
@@ -224,7 +265,10 @@ const getAllProduct = (limit, page, sort, filter, type) => {
 const getAllType = () => {
     return new Promise(async (resolve, reject) => {
         try {
-            const allType = await ProductType.find().select('type')
+            const allType = await ProductType.find()
+              .select('type iconUrl color order')
+              .sort({ order: 1, type: 1, _id: 1 })
+              .collation({ locale: 'vi', strength: 1 })
             resolve({
                 status: 'OK',
                 message: 'Success',
@@ -238,8 +282,15 @@ const getAllType = () => {
 
 const createProductType = async (data) => {
   try {
-    const { type } = data
+    const { type, iconUrl, color } = data
     const normalizedType = normalizeType(type)
+
+    if (!normalizedType) {
+      return {
+        status: 'ERR',
+        message: 'Tên loại sản phẩm là bắt buộc'
+      }
+    }
 
     const lastType = await ProductType.findOne().sort({ order: -1 })
 
@@ -247,6 +298,8 @@ const createProductType = async (data) => {
 
     const newType = await ProductType.create({
       type: normalizedType,
+      iconUrl: iconUrl || '',
+      color: color || '#f1f5f9',
       order: newOrder
     })
 
@@ -264,7 +317,9 @@ const createProductType = async (data) => {
 
 const getAllTypeProduct = async () => {
   try {
-    const types = await ProductType.find().sort({ order: 1 })
+    const types = await ProductType.find()
+      .sort({ order: 1, type: 1, _id: 1 })
+      .collation({ locale: 'vi', strength: 1 })
     return {
       status: 'OK',
       data: types

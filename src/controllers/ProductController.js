@@ -3,17 +3,36 @@ const Product = require('../models/ProductModel')
 const ProductType = require('../models/ProductTypeModel')
 const Setting = require('../models/SettingModel')
 const Order = require('../models/OrderProduct')
+const cloudinary = require('../config/cloudinary')
+const { Readable } = require('stream')
+const { isValidProductRating } = require('../utils/productRating')
+
+const uploadIconToCloudinary = (file) => {
+  return new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      {
+        folder: 'edivices/product-types',
+        resource_type: 'image'
+      },
+      (error, result) => {
+        if (error) return reject(error)
+        resolve(result)
+      }
+    )
+
+    Readable.from(file.buffer).pipe(stream)
+  })
+}
 
 const createProduct = async (req, res) => {
     try {
-        const { name, image, type, countInStock, price, rating, description, discount } = req.body
+        const { name, image, type, countInStock, price, description, discount } = req.body
         if (
             !name ||
             !image ||
             !type ||
             countInStock === undefined ||
             price === undefined ||
-            rating === undefined ||
             discount === undefined
         ) {
             return res.status(200).json({
@@ -138,7 +157,14 @@ const rateProduct = async (req, res) => {
   try {
     const userId = req.user.id
     const productId = req.params.id
-    const { rating, comment } = req.body
+    const { rating, comment } = req.body || {}
+
+    if (!isValidProductRating(rating)) {
+      return res.status(400).json({
+        status: 'ERR',
+        message: 'Rating must be a number from 0.5 to 5 in 0.5 increments'
+      })
+    }
 
     // Kiểm tra user đã mua và nhận hàng chưa
     const deliveredOrder = await Order.findOne({
@@ -264,7 +290,37 @@ const deleteReview = async (req,res)=>{
 
 const createProductType = async (req, res) => {
   try {
-    const response = await ProductService.createProductType(req.body)
+    const { type, color } = req.body
+
+    if (!type || !type.trim()) {
+      return res.status(400).json({
+        status: 'ERR',
+        message: 'Tên loại sản phẩm là bắt buộc'
+      })
+    }
+
+    const validColor = /^#[0-9A-Fa-f]{6}$/
+
+    if (color && !validColor.test(color)) {
+      return res.status(400).json({
+        status: 'ERR',
+        message: 'Mã màu không hợp lệ'
+      })
+    }
+
+    let iconUrl = ''
+
+    if (req.file) {
+      const uploaded = await uploadIconToCloudinary(req.file)
+      iconUrl = uploaded.secure_url
+    }
+
+    const response = await ProductService.createProductType({
+      type: type.trim(),
+      color: color || '#f1f5f9',
+      iconUrl
+    })
+
     return res.status(200).json(response)
   } catch (e) {
     return res.status(500).json({
@@ -282,7 +338,7 @@ const getAllTypeProduct = async (req, res) => {
 
     switch (sort) {
       case 'manual':
-        sortQuery = { order: 1, type: 1 }
+        sortQuery = { order: 1, type: 1, _id: 1 }
         break
       case 'newest':
         sortQuery = { createdAt: -1 }
@@ -297,7 +353,7 @@ const getAllTypeProduct = async (req, res) => {
         sortQuery = { type: -1 }
         break
       default:
-        sortQuery = { order: 1, type: 1 }
+        sortQuery = { order: 1, type: 1, _id: 1 }
     }
 
     const types = await ProductType.find()
@@ -319,12 +375,76 @@ const getAllTypeProduct = async (req, res) => {
 
 const updateProductType = async (req, res) => {
   try {
-    const id = req.params.id
+    const { id } = req.params
+    const { type, color, order } = req.body
+
+    const productType = await ProductType.findById(id)
+
+    if (!productType) {
+      return res.status(404).json({
+        status: 'ERR',
+        message: 'Không tìm thấy loại sản phẩm'
+      })
+    }
+
+    const validColor = /^#[0-9A-Fa-f]{6}$/
+
+    if (color !== undefined && !validColor.test(color)) {
+      return res.status(400).json({
+        status: 'ERR',
+        message: 'Mã màu không hợp lệ'
+      })
+    }
+
+    const updateData = {}
+
+    if (type !== undefined) {
+      if (!type.trim()) {
+        return res.status(400).json({
+          status: 'ERR',
+          message: 'Tên loại sản phẩm không được để trống'
+        })
+      }
+
+      updateData.type = type.trim()
+    }
+
+    if (color !== undefined) {
+      updateData.color = color
+    }
+
+    if (order !== undefined) {
+      if (!Number.isFinite(order)) {
+        return res.status(400).json({
+          status: 'ERR',
+          message: 'Thứ tự phải là một số hợp lệ'
+        })
+      }
+
+      updateData.order = order
+    }
+
+    if (req.file) {
+      const uploaded = await uploadIconToCloudinary(req.file)
+      updateData.iconUrl = uploaded.secure_url
+    }
+
     const updated = await ProductType.findByIdAndUpdate(
       id,
-      req.body,
-      { new: true }
+      { $set: updateData },
+      {
+        new: true,
+        runValidators: true
+      }
     )
+
+    if (!updated) {
+      return res.status(404).json({
+        status: 'ERR',
+        message: 'Không tìm thấy loại sản phẩm'
+      })
+    }
+
     return res.json({
       status: 'OK',
       data: updated

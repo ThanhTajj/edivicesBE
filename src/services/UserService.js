@@ -1,6 +1,28 @@
 const User = require("../models/UserModel")
+const RefreshToken = require("../models/RefreshTokenModel")
 const bcrypt = require("bcrypt")
-const { genneralAccessToken, genneralRefreshToken } = require("./JwtService")
+const crypto = require("crypto")
+const {
+    genneralAccessToken,
+    genneralRefreshToken,
+    hashRefreshToken,
+    REFRESH_TOKEN_TTL_MS
+} = require("./JwtService")
+
+const USER_PROFILE_FIELDS = ['name', 'email', 'phone', 'address', 'avatar', 'city']
+
+const pickUserProfileFields = (data) => {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        return {}
+    }
+
+    return USER_PROFILE_FIELDS.reduce((profile, field) => {
+        if (Object.prototype.hasOwnProperty.call(data, field)) {
+            profile[field] = data[field]
+        }
+        return profile
+    }, {})
+}
 
 const createUser = (newUser) => {
     return new Promise(async (resolve, reject) => {
@@ -63,9 +85,17 @@ const loginUser = (userLogin) => {
                 isAdmin: checkUser.isAdmin
             })
 
+            const jti = crypto.randomBytes(32).toString('hex')
             const refresh_token = await genneralRefreshToken({
                 id: checkUser.id,
-                isAdmin: checkUser.isAdmin
+                isAdmin: checkUser.isAdmin,
+                jti
+            })
+            await RefreshToken.create({
+                userId: checkUser._id,
+                jti,
+                tokenHash: hashRefreshToken(refresh_token),
+                expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS)
             })
 
             resolve({
@@ -83,17 +113,25 @@ const loginUser = (userLogin) => {
 const updateUser = (id, data) => {
     return new Promise(async (resolve, reject) => {
         try {
+            const profileData = pickUserProfileFields(data)
+            if (Object.keys(profileData).length === 0) {
+                return resolve({
+                    status: 'ERR',
+                    message: 'No valid user profile fields provided'
+                })
+            }
+
             const checkUser = await User.findOne({
                 _id: id
             })
             if (checkUser === null) {
-                resolve({
+                return resolve({
                     status: 'ERR',
                     message: 'The user is not defined'
                 })
             }
 
-            const updatedUser = await User.findByIdAndUpdate(id, data, { new: true })
+            const updatedUser = await User.findByIdAndUpdate(id, profileData, { new: true })
             resolve({
                 status: 'OK',
                 message: 'SUCCESS',
@@ -189,5 +227,6 @@ module.exports = {
     deleteUser,
     getAllUser,
     getDetailsUser,
-    deleteManyUser
+    deleteManyUser,
+    pickUserProfileFields
 }

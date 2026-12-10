@@ -1,4 +1,5 @@
 const mongoose = require('mongoose')
+const { isValidProductRating } = require('../utils/productRating')
 
 const productSchema = new mongoose.Schema(
     {
@@ -15,7 +16,16 @@ const productSchema = new mongoose.Schema(
         ratedUsers: [
             {
                 user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-                rating: { type: Number, required: true },
+                rating: {
+                    type: Number,
+                    required: true,
+                    min: 0.5,
+                    max: 5,
+                    validate: {
+                        validator: isValidProductRating,
+                        message: 'Rating must be a multiple of 0.5 between 0.5 and 5'
+                    }
+                },
                 comment: { type: String, default: "" },
                 createdAt: { type: Date, default: Date.now },
                 updatedAt: { type: Date }

@@ -4,27 +4,33 @@ dotenv.config()
 
 const authMiddleWare = (req, res, next) => {
     const authHeader = req.headers.token
-    if (!authHeader) {
+    if (typeof authHeader !== 'string') {
     return res.status(401).json({
         status: 'ERR',
         message: 'Token không tồn tại'
     })
     }
-    const token = authHeader.split(' ')[1]
+    const [scheme, token, ...extraParts] = authHeader.trim().split(/\s+/)
+    if (scheme !== 'Bearer' || !token || extraParts.length) {
+        return res.status(401).json({
+            status: 'ERR',
+            message: 'Token không hợp lệ'
+        })
+    }
     jwt.verify(token, process.env.ACCESS_TOKEN, function (err, user) {
         if (err) {
-            return res.status(404).json({
-                message: 'The authemtication',
-                status: 'ERROR'
+            return res.status(401).json({
+                status: 'ERR',
+                message: 'Token không hợp lệ'
             })
         }
         if (user?.isAdmin) {
             req.user = user
             next()
         } else {
-            return res.status(404).json({
-                message: 'The authemtication',
-                status: 'ERROR'
+            return res.status(403).json({
+                status: 'ERR',
+                message: 'Không có quyền truy cập'
             })
         }
     });
@@ -32,28 +38,34 @@ const authMiddleWare = (req, res, next) => {
 
 const authUserMiddleWare = (req, res, next) => {
     const authHeader = req.headers.token
-    if (!authHeader) {
-    return res.status(401).json({
-        status: 'ERR',
-        message: 'Token không tồn tại'
-    })
+    if (typeof authHeader !== 'string') {
+        return res.status(401).json({
+            status: 'ERR',
+            message: 'Token không tồn tại'
+        })
     }
-    const token = authHeader.split(' ')[1]
+    const [scheme, token, ...extraParts] = authHeader.trim().split(/\s+/)
+    if (scheme !== 'Bearer' || !token || extraParts.length) {
+        return res.status(401).json({
+            status: 'ERR',
+            message: 'Token không hợp lệ'
+        })
+    }
     const userId = req.params.id
     jwt.verify(token, process.env.ACCESS_TOKEN, function (err, user) {
         if (err) {
-            return res.status(404).json({
-                message: 'The authemtication',
-                status: 'ERROR'
+            return res.status(401).json({
+                status: 'ERR',
+                message: 'Token không hợp lệ'
             })
         }
         if (user?.isAdmin || user?.id === userId) {
             req.user = user
             next()
         } else {
-            return res.status(404).json({
-                message: 'The authemtication',
-                status: 'ERROR'
+            return res.status(403).json({
+                status: 'ERR',
+                message: 'Không có quyền truy cập'
             })
         }
     });
@@ -61,29 +73,28 @@ const authUserMiddleWare = (req, res, next) => {
 
 const authUser = (req, res, next) => {
     const authHeader = req.headers.token
-    if (!authHeader) {
+    if (typeof authHeader !== 'string') {
     return res.status(401).json({
         status: 'ERR',
         message: 'Token không tồn tại'
     })
     }
-    const token = authHeader.split(' ')[1]
+    const [scheme, token, ...extraParts] = authHeader.trim().split(/\s+/)
+    if (scheme !== 'Bearer' || !token || extraParts.length) {
+        return res.status(401).json({
+            status: 'ERR',
+            message: 'Token không hợp lệ'
+        })
+    }
     jwt.verify(token, process.env.ACCESS_TOKEN, function (err, user) {
-        if (err) {
-            return res.status(404).json({
-                message: 'The authemtication',
-                status: 'ERROR'
+        if (err || !user?.id) {
+            return res.status(401).json({
+                status: 'ERR',
+                message: 'Token không hợp lệ'
             })
         }
-        if (user) {
-            req.user = user
-            next()
-        } else {
-            return res.status(404).json({
-                message: 'The authemtication',
-                status: 'ERROR'
-            })
-        }
+        req.user = user
+        next()
     });
 }
 
