@@ -6,6 +6,30 @@ const Order = require('../models/OrderProduct')
 const cloudinary = require('../config/cloudinary')
 const { Readable } = require('stream')
 const { isValidProductRating } = require('../utils/productRating')
+const {
+  DEFAULT_PRODUCT_LIMIT,
+  DEFAULT_SEARCH_LIMIT,
+  escapeRegex,
+  parsePagination,
+  validateKeyword
+} = require('../utils/productSearch')
+
+const getRatingStats = (ratedUsers) => {
+  const ratings = ratedUsers
+    .map((review) => review.rating)
+    .filter(isValidProductRating)
+  const ratingSum = ratings.reduce((sum, rating) => sum + rating, 0)
+  const ratingCount = ratings.length
+
+  return {
+    ratingSum,
+    ratingCount,
+    rating: ratingCount ? ratingSum / ratingCount : 0
+  }
+}
+
+const isReviewByUser = (review, userId) =>
+  String(review.user?._id || review.user) === String(userId)
 
 const uploadIconToCloudinary = (file) => {
   return new Promise((resolve, reject) => {
@@ -123,15 +147,34 @@ const deleteMany = async (req, res) => {
 }
 
 const getAllProduct = async (req, res) => {
+    const { limit, page, sort, filter, type } = req.query || {}
+    let keyword
+    let pagination
+
     try {
-        const { limit, page, sort, filter, type } = req.query
-        const limitNumber = Number(limit)
-        const pageNumber = Number(page)
+        keyword = validateKeyword(filter)
+        pagination = parsePagination(page, limit, DEFAULT_PRODUCT_LIMIT)
+
+        if (sort !== undefined && typeof sort !== 'string') {
+            throw new Error('sort must be a string')
+        }
+
+        if (type !== undefined && typeof type !== 'string') {
+            throw new Error('type must be a string')
+        }
+    } catch (e) {
+        return res.status(400).json({
+            status: 'ERR',
+            message: e.message
+        })
+    }
+
+    try {
         const response = await ProductService.getAllProduct(
-            limitNumber,
-            pageNumber,
+            pagination.limit,
+            pagination.page,
             sort,
-            filter,
+            keyword,
             type
         )
         return res.status(200).json(response)
@@ -155,14 +198,28 @@ const getAllType = async (req, res) => {
 
 const rateProduct = async (req, res) => {
   try {
-    const userId = req.user.id
+    const userId = req.user?.id
     const productId = req.params.id
     const { rating, comment } = req.body || {}
+
+    if (!userId) {
+      return res.status(401).json({
+        status: 'ERR',
+        message: 'Authentication required'
+      })
+    }
 
     if (!isValidProductRating(rating)) {
       return res.status(400).json({
         status: 'ERR',
         message: 'Rating must be a number from 0.5 to 5 in 0.5 increments'
+      })
+    }
+
+    if (comment != null && typeof comment !== 'string') {
+      return res.status(400).json({
+        status: 'ERR',
+        message: 'Comment must be a string'
       })
     }
 
@@ -189,33 +246,33 @@ const rateProduct = async (req, res) => {
       })
     }
 
-    const existing = product.ratedUsers.find(
-        r => r.user.equals(userId)
-    )
+    const existing = product.ratedUsers.find((review) => isReviewByUser(review, userId))
 
     if (existing) {
-      product.ratingSum = product.ratingSum - existing.rating + rating
-
       existing.rating = rating
-      existing.comment = comment
+      existing.comment = comment ?? ''
       existing.updatedAt = new Date()
     } else {
       product.ratedUsers.push({
         user: userId,
         rating,
-        comment
+        comment: comment ?? ''
       })
-
-      product.ratingSum += rating
-      product.ratingCount += 1
     }
 
-    product.rating =
-      product.ratingCount === 0
-        ? 0
-        : product.ratingSum / product.ratingCount
+    const ratingStats = getRatingStats(product.ratedUsers)
+    Object.assign(product, ratingStats)
 
-    await product.save()
+    await Product.findByIdAndUpdate(
+      productId,
+      {
+        $set: {
+          ratedUsers: product.ratedUsers,
+          ...ratingStats
+        }
+      },
+      { new: true }
+    )
 
     return res.json({
       status: 'OK',
@@ -231,26 +288,35 @@ const rateProduct = async (req, res) => {
 }
 
 const searchProduct = async (req, res) => {
-  try {
-    const { keyword, page = 0, limit = 10 } = req.query
+  const { keyword, page, limit } = req.query || {}
+  let normalizedKeyword
+  let pagination
 
+  try {
+    normalizedKeyword = validateKeyword(keyword, { required: true })
+    pagination = parsePagination(page, limit, DEFAULT_SEARCH_LIMIT)
+  } catch (e) {
+    return res.status(400).json({ status: 'ERR', message: e.message })
+  }
+
+  try {
     const query = {
-      name: { $regex: keyword, $options: 'i' }
+      name: { $regex: escapeRegex(normalizedKeyword), $options: 'i' }
     }
 
     const total = await Product.countDocuments(query)
 
     const products = await Product.find(query)
-      .limit(Number(limit))
-      .skip(Number(page) * Number(limit))
+      .limit(pagination.limit)
+      .skip(pagination.skip)
 
     res.json({
       status: 'OK',
       message: 'Success',
       data: products,
       total,
-      pageCurrent: Number(page) + 1,
-      totalPage: Math.ceil(total / limit)
+      pageCurrent: pagination.page + 1,
+      totalPage: Math.ceil(total / pagination.limit)
     })
   } catch (e) {
     res.status(500).json({ status: 'ERR', message: e.message })
@@ -258,34 +324,48 @@ const searchProduct = async (req, res) => {
 }
 
 const deleteReview = async (req,res)=>{
-  const userId = req.user.id
-  const productId = req.params.id
+  try {
+    const userId = req.user?.id
+    const productId = req.params.id
 
-  const product = await Product.findById(productId)
+    if (!userId) {
+      return res.status(401).json({
+        status: 'ERR',
+        message: 'Authentication required'
+      })
+    }
 
-  const index = product.ratedUsers.findIndex(
-    r => r.user.equals(userId)
-  )
+    const product = await Product.findById(productId)
 
-  if(index === -1){
-      return res.json({status:'ERR', message:'Review not found'})
+    if (!product) {
+      return res.status(404).json({ status: 'ERR', message: 'Product not found' })
+    }
+
+    const index = product.ratedUsers.findIndex((review) => isReviewByUser(review, userId))
+
+    if (index === -1) {
+      return res.status(404).json({ status: 'ERR', message: 'Review not found' })
+    }
+
+    product.ratedUsers.splice(index, 1)
+    const ratingStats = getRatingStats(product.ratedUsers)
+    Object.assign(product, ratingStats)
+
+    await Product.findByIdAndUpdate(
+      productId,
+      {
+        $set: {
+          ratedUsers: product.ratedUsers,
+          ...ratingStats
+        }
+      },
+      { new: true }
+    )
+
+    return res.json({ status: 'OK' })
+  } catch (e) {
+    return res.status(500).json({ status: 'ERR', message: e.message })
   }
-
-  const removed = product.ratedUsers[index]
-
-  product.ratingSum -= removed.rating
-  product.ratingCount -= 1
-
-  product.ratedUsers.splice(index,1)
-
-  product.rating =
-    product.ratingCount === 0
-      ? 0
-      : product.ratingSum / product.ratingCount
-
-  await product.save()
-
-  res.json({status:'OK'})
 }
 
 const createProductType = async (req, res) => {

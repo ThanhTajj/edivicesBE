@@ -9,6 +9,7 @@ process.env.ACCESS_TOKEN = 'order-cancellation-test-secret'
 
 const Order = require('../src/models/OrderProduct')
 const Product = require('../src/models/ProductModel')
+const User = require('../src/models/UserModel')
 const OrderService = require('../src/services/OrderService')
 const orderRouter = require('../src/routes/OrderRouter')
 
@@ -24,6 +25,7 @@ const originalFindOneAndUpdate = Order.findOneAndUpdate
 const originalStartSession = Order.startSession
 const originalProductFindOneAndUpdate = Product.findOneAndUpdate
 const originalFindByIdAndUpdate = Product.findByIdAndUpdate
+const originalUserFindById = User.findById
 
 let order
 let inventory
@@ -120,6 +122,10 @@ const sendAdminStatusUpdate = (server, { orderId = ORDER_ID, token, body }) => n
 })
 
 test.beforeEach(() => {
+    User.findById = async (id) => ({
+        _id: id,
+        isAdmin: [ADMIN_ID, 'admin-id'].includes(String(id))
+    })
     order = createOrder()
     inventory = {
         [PRODUCT_ID]: { countInStock: 7, selled: 3 },
@@ -183,6 +189,7 @@ test.beforeEach(() => {
 })
 
 test.afterEach(() => {
+    User.findById = originalUserFindById
     Order.findById = originalFindById
     Order.findOneAndUpdate = originalFindOneAndUpdate
     Order.startSession = originalStartSession

@@ -1,5 +1,6 @@
 const Product = require("../models/ProductModel")
 const ProductType = require('../models/ProductTypeModel')
+const { escapeRegex } = require('../utils/productSearch')
 
 const isManagedRatingPath = (path) =>
   ['ratedUsers', 'rating', 'ratingCount', 'ratingSum'].includes(path.split('.')[0])
@@ -66,7 +67,7 @@ const createProduct = async (newProduct) => {
     const normalizedName = name.trim()
 
     const checkProduct = await Product.findOne({
-      name: { $regex: `^${normalizedName}$`, $options: 'i' }
+      name: { $regex: `^${escapeRegex(normalizedName)}$`, $options: 'i' }
     })
 
     if (checkProduct) {
@@ -218,7 +219,7 @@ const getAllProduct = (limit, page, sort, filter, type) => {
       const query = {}
 
       if (filter) {
-        query.name = { $regex: filter, $options: 'i' }
+        query.name = { $regex: escapeRegex(filter), $options: 'i' }
       }
 
       if (type) {

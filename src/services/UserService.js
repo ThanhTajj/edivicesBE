@@ -37,7 +37,7 @@ const createUser = (newUser) => {
                 })
             }
 
-            const hash = bcrypt.hashSync(password, 10)
+            const hash = await bcrypt.hash(password, 10)
 
             const createdUser = await User.create({
                 name,
@@ -65,19 +65,23 @@ const loginUser = (userLogin) => {
         try {
             const checkUser = await User.findOne({
                 email: email
-            })
-            if (checkUser === null) {
+            }).select('+password')
+            if (
+                checkUser === null
+                || checkUser.isDisabled === true
+                || checkUser.isActive === false
+            ) {
                 return resolve({
                     status: 'ERR',
-                    message: 'The user is not defined'
+                    message: 'Email or password is incorrect'
                 })
             }
-            const comparePassword = bcrypt.compareSync(password, checkUser.password)
+            const comparePassword = await bcrypt.compare(password, checkUser.password)
 
             if (!comparePassword) {
                 return resolve({
                     status: 'ERR',
-                    message: 'The password or user is incorrect'
+                    message: 'Email or password is incorrect'
                 })
             }
             const access_token = await genneralAccessToken({
@@ -88,7 +92,7 @@ const loginUser = (userLogin) => {
             const jti = crypto.randomBytes(32).toString('hex')
             const refresh_token = await genneralRefreshToken({
                 id: checkUser.id,
-                isAdmin: checkUser.isAdmin,
+                tokenType: 'refresh',
                 jti
             })
             await RefreshToken.create({
@@ -131,7 +135,11 @@ const updateUser = (id, data) => {
                 })
             }
 
-            const updatedUser = await User.findByIdAndUpdate(id, profileData, { new: true })
+            const updatedUser = await User.findByIdAndUpdate(
+                id,
+                profileData,
+                { new: true }
+            ).select('-password')
             resolve({
                 status: 'OK',
                 message: 'SUCCESS',
@@ -150,12 +158,20 @@ const deleteUser = (id) => {
                 _id: id
             })
             if (checkUser === null) {
-                resolve({
+                await RefreshToken.updateMany(
+                    { userId: id, revokedAt: null },
+                    { $set: { revokedAt: new Date() } }
+                )
+                return resolve({
                     status: 'ERR',
                     message: 'The user is not defined'
                 })
             }
 
+            await RefreshToken.updateMany(
+                { userId: id, revokedAt: null },
+                { $set: { revokedAt: new Date() } }
+            )
             await User.findByIdAndDelete(id)
             resolve({
                 status: 'OK',
@@ -170,7 +186,10 @@ const deleteUser = (id) => {
 const deleteManyUser = (ids) => {
     return new Promise(async (resolve, reject) => {
         try {
-
+            await RefreshToken.updateMany(
+                { userId: { $in: ids }, revokedAt: null },
+                { $set: { revokedAt: new Date() } }
+            )
             await User.deleteMany({ _id: ids })
             resolve({
                 status: 'OK',
@@ -185,7 +204,9 @@ const deleteManyUser = (ids) => {
 const getAllUser = () => {
     return new Promise(async (resolve, reject) => {
         try {
-            const allUser = await User.find().sort({createdAt: -1, updatedAt: -1})
+            const allUser = await User.find()
+                .select('-password')
+                .sort({ createdAt: -1, updatedAt: -1 })
             resolve({
                 status: 'OK',
                 message: 'Success',
@@ -202,7 +223,7 @@ const getDetailsUser = (id) => {
         try {
             const user = await User.findOne({
                 _id: id
-            })
+            }).select('-password')
             if (user === null) {
                 resolve({
                     status: 'ERR',

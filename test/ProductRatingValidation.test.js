@@ -53,6 +53,13 @@ const makeProduct = ({ ratedUsers = [], ratingSum = 0, ratingCount = 0, rating =
   return product
 }
 
+const mockProductUpdate = (product) => {
+  Product.findByIdAndUpdate = async (_id, update) => {
+    Object.assign(product, update.$set)
+    return product
+  }
+}
+
 afterEach(() => {
   Order.findOne = originalOrderFindOne
   Product.findById = originalProductFindById
@@ -95,6 +102,7 @@ test('the rate endpoint accepts all valid half-star ratings and keeps the averag
   for (const rating of [0.5, 1, 2.5, 4.5, 5]) {
     const product = makeProduct()
     Product.findById = async () => product
+    mockProductUpdate(product)
     const res = response()
 
     await ProductController.rateProduct(
@@ -195,6 +203,7 @@ test('a valid update replaces the existing score without changing the review cou
   })
   Order.findOne = async () => ({ status: 'DELIVERED' })
   Product.findById = async () => product
+  mockProductUpdate(product)
   const res = response()
 
   await ProductController.rateProduct(
@@ -249,6 +258,7 @@ test('deleting a review recalculates aggregates from the remaining reviews', asy
     rating: 3.5
   })
   Product.findById = async () => product
+  mockProductUpdate(product)
   const res = response()
 
   await ProductController.deleteReview(
@@ -261,6 +271,158 @@ test('deleting a review recalculates aggregates from the remaining reviews', asy
   assert.equal(product.ratingSum, 2.5)
   assert.equal(product.ratingCount, 1)
   assert.equal(product.rating, 2.5)
+})
+
+test('deleting a review returns 404 when the authenticated user has no review', async () => {
+  const otherUserId = new mongoose.Types.ObjectId()
+  const product = makeProduct({
+    ratedUsers: [{ user: otherUserId, rating: 2.5, comment: 'Other review' }],
+    ratingSum: 2.5,
+    ratingCount: 1,
+    rating: 2.5
+  })
+  Product.findById = async () => product
+  const res = response()
+
+  await ProductController.deleteReview(
+    { user: { id: USER_ID }, params: { id: product._id } },
+    res
+  )
+
+  assert.equal(res.statusCode, 404)
+  assert.deepEqual(res.body, { status: 'ERR', message: 'Review not found' })
+  assert.equal(product.ratedUsers.length, 1)
+  assert.equal(String(product.ratedUsers[0].user), String(otherUserId))
+})
+
+test('deleting another user review does not modify it', async () => {
+  const otherUserId = new mongoose.Types.ObjectId()
+  const product = makeProduct({
+    ratedUsers: [{ user: otherUserId, rating: 2.5, comment: 'Other review' }],
+    ratingSum: 2.5,
+    ratingCount: 1,
+    rating: 2.5
+  })
+  Product.findById = async () => product
+  let updateCalls = 0
+  Product.findByIdAndUpdate = async () => {
+    updateCalls += 1
+  }
+  const res = response()
+
+  await ProductController.deleteReview(
+    { user: { id: USER_ID }, params: { id: product._id } },
+    res
+  )
+
+  assert.equal(res.statusCode, 404)
+  assert.equal(updateCalls, 0)
+  assert.equal(product.ratedUsers.length, 1)
+  assert.equal(String(product.ratedUsers[0].user), String(otherUserId))
+  assert.equal(product.ratedUsers[0].comment, 'Other review')
+})
+
+test('delete review reports database update failures as HTTP 500', async () => {
+  const product = makeProduct({
+    ratedUsers: [{ user: USER_ID, rating: 4.5 }]
+  })
+  Product.findById = async () => product
+  Product.findByIdAndUpdate = async () => {
+    throw new Error('Database update failed')
+  }
+  const res = response()
+
+  await ProductController.deleteReview(
+    { user: { id: USER_ID }, params: { id: product._id } },
+    res
+  )
+
+  assert.equal(res.statusCode, 500)
+  assert.equal(res.body.status, 'ERR')
+  assert.equal(res.body.message, 'Database update failed')
+})
+
+test('deleting the last review resets all rating aggregates to zero', async () => {
+  const product = makeProduct({
+    ratedUsers: [{ user: USER_ID, rating: 4.5 }],
+    ratingSum: Number.NaN,
+    ratingCount: 1,
+    rating: Number.NaN
+  })
+  Product.findById = async () => product
+  mockProductUpdate(product)
+  const res = response()
+
+  await ProductController.deleteReview(
+    { user: { id: USER_ID }, params: { id: product._id } },
+    res
+  )
+
+  assert.equal(res.body.status, 'OK')
+  assert.equal(product.ratedUsers.length, 0)
+  assert.equal(product.ratingSum, 0)
+  assert.equal(product.ratingCount, 0)
+  assert.equal(product.rating, 0)
+})
+
+test('rating an older product does not validate unrelated required description data', async () => {
+  const product = makeProduct()
+  product.description = undefined
+  product.save = async () => {
+    throw new Error('The whole product document should not be saved')
+  }
+  Order.findOne = async () => ({ status: 'DELIVERED' })
+  Product.findById = async () => product
+  let update
+  Product.findByIdAndUpdate = async (_id, fields) => {
+    update = fields
+    Object.assign(product, fields.$set)
+    return product
+  }
+  const res = response()
+
+  await ProductController.rateProduct(
+    { user: { id: USER_ID }, params: { id: product._id }, body: { rating: 4, comment: 'Updated' } },
+    res
+  )
+
+  assert.equal(res.body.status, 'OK')
+  assert.equal(product.description, undefined)
+  assert.equal(product.ratedUsers[0].comment, 'Updated')
+  assert.equal('description' in update.$set, false)
+})
+
+test('rating requires an authenticated user and resets invalid aggregate values from reviews', async () => {
+  let orderLookups = 0
+  Order.findOne = async () => {
+    orderLookups += 1
+    return { status: 'DELIVERED' }
+  }
+  const unauthorized = response()
+
+  await ProductController.rateProduct(
+    { params: { id: 'product-id' }, body: { rating: 4 } },
+    unauthorized
+  )
+
+  assert.equal(unauthorized.statusCode, 401)
+  assert.equal(orderLookups, 0)
+
+  const product = makeProduct({ ratingSum: Number.NaN, ratingCount: 0, rating: Number.NaN })
+  Order.findOne = async () => ({ status: 'DELIVERED' })
+  Product.findById = async () => product
+  mockProductUpdate(product)
+  const res = response()
+
+  await ProductController.rateProduct(
+    { user: { id: USER_ID }, params: { id: product._id }, body: { rating: 4 } },
+    res
+  )
+
+  assert.equal(res.body.status, 'OK')
+  assert.equal(product.ratingSum, 4)
+  assert.equal(product.ratingCount, 1)
+  assert.equal(product.rating, 4)
 })
 
 test('the product-create handler ignores client-supplied review and aggregate fields', async () => {

@@ -8,6 +8,7 @@ const jwt = require('jsonwebtoken')
 process.env.ACCESS_TOKEN = 'order-details-test-secret'
 
 const Order = require('../src/models/OrderProduct')
+const User = require('../src/models/UserModel')
 const orderRouter = require('../src/routes/OrderRouter')
 
 const ORDER_ID = '507f1f77bcf86cd799439011'
@@ -17,6 +18,7 @@ const OTHER_USER_ID = '507f1f77bcf86cd799439013'
 const ADMIN_ID = '507f1f77bcf86cd799439014'
 
 const originalFindById = Order.findById
+const originalUserFindById = User.findById
 let order
 
 const createToken = (payload, options) => jwt.sign(payload, process.env.ACCESS_TOKEN, options)
@@ -63,6 +65,10 @@ const sendOrderDetails = (server, { orderId = ORDER_ID, token }) => new Promise(
 })
 
 test.beforeEach(() => {
+    User.findById = async (id) => ({
+        _id: id,
+        isAdmin: String(id) === ADMIN_ID
+    })
     order = {
         _id: ORDER_ID,
         user: OWNER_ID,
@@ -80,6 +86,7 @@ test.beforeEach(() => {
 
 test.after(() => {
     Order.findById = originalFindById
+    User.findById = originalUserFindById
 })
 
 test('requires a token and rejects invalid or expired tokens with 401', async () => {

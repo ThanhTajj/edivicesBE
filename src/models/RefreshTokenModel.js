@@ -17,6 +17,10 @@ const refreshTokenSchema = new mongoose.Schema(
             required: true,
             unique: true
         },
+        previousTokenHashes: {
+            type: [String],
+            default: []
+        },
         expiresAt: {
             type: Date,
             required: true
@@ -30,5 +34,6 @@ const refreshTokenSchema = new mongoose.Schema(
 )
 
 refreshTokenSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 })
+refreshTokenSchema.index({ previousTokenHashes: 1 })
 
 module.exports = mongoose.model('RefreshToken', refreshTokenSchema)

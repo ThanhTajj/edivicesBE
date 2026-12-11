@@ -5,8 +5,8 @@ const {
     getRefreshCookieOptions
 } = require('../config/authSecurity')
 
-const setRefreshCookie = (res, token) => {
-    res.cookie(REFRESH_COOKIE_NAME, token, getRefreshCookieOptions())
+const setRefreshCookie = (res, token, maxAge) => {
+    res.cookie(REFRESH_COOKIE_NAME, token, getRefreshCookieOptions(false, maxAge))
     res.clearCookie(REFRESH_COOKIE_NAME, {
         ...getRefreshCookieOptions(true),
         path: '/'
@@ -53,9 +53,10 @@ const createUser = async (req, res) => {
         const { refresh_token, ...newResponse } = response
         if (response.status === 'OK') setRefreshCookie(res, refresh_token)
         return res.status(200).json(newResponse)
-    } catch (e) {
-        return res.status(404).json({
-            message: e
+    } catch {
+        return res.status(500).json({
+            status: 'ERR',
+            message: 'Unable to create account'
         })
     }
 }
@@ -80,9 +81,10 @@ const loginUser = async (req, res) => {
         const { refresh_token, ...newReponse } = response
         if (response.status === 'OK') setRefreshCookie(res, refresh_token)
         return res.status(200).json(newReponse)
-    } catch (e) {
-        return res.status(404).json({
-            message: e
+    } catch {
+        return res.status(500).json({
+            status: 'ERR',
+            message: 'Unable to sign in'
         })
     }
 }
@@ -187,8 +189,18 @@ const refreshToken = async (req, res) => {
             clearRefreshCookie(res)
             return res.status(401).json(response)
         }
-        const { upgrade_legacy_cookie, ...safeResponse } = response
-        if (upgrade_legacy_cookie) setRefreshCookie(res, token)
+        const {
+            refresh_token,
+            refresh_token_expires_at,
+            ...safeResponse
+        } = response
+        if (refresh_token) {
+            setRefreshCookie(
+                res,
+                refresh_token,
+                Math.max(0, refresh_token_expires_at - Date.now())
+            )
+        }
         return res.status(200).json(safeResponse)
     } catch (e) {
         return res.status(500).json({

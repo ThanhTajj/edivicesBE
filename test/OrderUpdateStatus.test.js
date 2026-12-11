@@ -9,6 +9,7 @@ process.env.ACCESS_TOKEN = 'order-status-test-secret'
 
 const Order = require('../src/models/OrderProduct')
 const Product = require('../src/models/ProductModel')
+const User = require('../src/models/UserModel')
 const OrderService = require('../src/services/OrderService')
 const orderRouter = require('../src/routes/OrderRouter')
 
@@ -20,6 +21,7 @@ const originalProductFindOne = Product.findOne
 const originalProductFindById = Product.findById
 const originalProductFindOneAndUpdate = Product.findOneAndUpdate
 const originalFindByIdAndUpdate = Product.findByIdAndUpdate
+const originalUserFindById = User.findById
 
 let order
 let createdOrder
@@ -92,6 +94,10 @@ const sendRequest = (server, { method = 'PUT', path, body, token }) => new Promi
 })
 
 test.beforeEach(() => {
+    User.findById = async (id) => ({
+        _id: id,
+        isAdmin: String(id) === 'admin-id'
+    })
     order = createOrder()
     createdOrder = null
     savedOrders = 0
@@ -145,6 +151,7 @@ test.beforeEach(() => {
 })
 
 test.afterEach(() => {
+    User.findById = originalUserFindById
     Order.findById = originalFindById
     Order.create = originalOrderCreate
     Order.startSession = originalStartSession

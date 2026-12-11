@@ -18,7 +18,7 @@ const getAllowedOrigins = () => {
         .filter(Boolean)
 }
 
-const getRefreshCookieOptions = (clear = false) => {
+const getRefreshCookieOptions = (clear = false, maxAge = REFRESH_TOKEN_TTL_MS) => {
     const sameSite = (process.env.REFRESH_COOKIE_SAME_SITE
         || (process.env.NODE_ENV === 'production' ? 'none' : 'lax')).toLowerCase()
     if (!['strict', 'lax', 'none'].includes(sameSite)) {
@@ -30,7 +30,7 @@ const getRefreshCookieOptions = (clear = false) => {
         secure: process.env.NODE_ENV === 'production' || sameSite === 'none',
         sameSite,
         path: REFRESH_COOKIE_PATH,
-        ...(clear ? {} : { maxAge: REFRESH_TOKEN_TTL_MS })
+        ...(clear ? {} : { maxAge })
     }
 }
 
